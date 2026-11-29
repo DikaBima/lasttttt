@@ -21,7 +21,7 @@
 'use strict';
 
 // Personalize these two values before uploading, if needed.
-const BIRTHDAY_NAME = 'Someone Special';
+const BIRTHDAY_NAME = 'Ayuu Intan Payoo';
 const BIRTHDAY_MESSAGE = 'May your days be filled with happiness, love, and beautiful memories.';
 
 const W = 800, H = 1200, TAU = Math.PI * 2;
@@ -628,7 +628,7 @@ function drawFinalCard(g,alpha=1,now=0){
   const wrap=(fontSize,maxW)=>{g.font=`italic ${fontSize}px Georgia,serif`;const out=[];let cur='';for(const word of words){const test=cur?cur+' '+word:word;if(g.measureText(test).width>maxW&&cur){out.push(cur);cur=word;}else cur=test;}if(cur)out.push(cur);return out;};
   lines=wrap(fs,610);if(lines.length>4){fs=23;lines=wrap(fs,630);}g.font=`italic ${fs}px Georgia,serif`;const gap=fs*1.55,start=650-(Math.min(lines.length,5)-1)*gap/2;
   lines.slice(0,5).forEach((ln,i)=>text(g,ln,400,start+i*gap,fs,'#ebe1cd',1,false,0,true));
-  g.strokeStyle='#917749';g.beginPath();g.moveTo(285,810);g.lineTo(515,810);g.stroke();text(g,'MADE WITH LOVE, JUST FOR YOU',400,865,20,'#debe74',1,true,0);
+  g.strokeStyle='#917749';g.beginPath();g.moveTo(285,810);g.lineTo(515,810);g.stroke();text(g,'A LITTLE GIFT, JUST FOR YOU',400,865,20,'#debe74',1,true,0);
   text(g,'Your birthday card is ready',400,990,22,'#ded5be',1,false,0,true);
   roundedRect(g,285,1030,230,54,8,'rgba(214,178,96,.14)','#d6b260',1.5);text(g,'SAVE BIRTHDAY CARD',400,1057,18,'#ffe2a0',1,true,0);
   text(g,'PRESS R TO REPLAY YOUR BIRTHDAY SURPRISE',400,1120,17,'#bcb49e',1,false,0);
