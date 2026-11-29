@@ -147,6 +147,38 @@ function stopBreath(){
   const nodes=breathNodes;breathNodes=null;const t=audioCtx.currentTime;
   try{nodes.gain.gain.cancelScheduledValues(t);nodes.gain.gain.setValueAtTime(Math.max(.0001,nodes.gain.gain.value),t);nodes.gain.gain.exponentialRampToValueAtTime(.0001,t+.12);nodes.src.stop(t+.14);nodes.lfo.stop(t+.14);}catch(e){}
 }
+// Dedicated airy gust: a clear exhale when SPACE/touch is released.
+// Built as its own short buffer so the blow is not buried by the music or snuff sounds.
+function playBlowGust(){
+  if(!audioCtx||muted)return;
+  const duration=.72, sr=audioCtx.sampleRate, count=Math.floor(sr*duration);
+  const buffer=audioCtx.createBuffer(1,count,sr), data=buffer.getChannelData(0);
+  const raw=new Float32Array(count);
+  for(let i=0;i<count;i++)raw[i]=Math.random()*2-1;
+  // Moving-average low component plus crisp airy noise, matching the original Pygame gust.
+  const radius=12, windowSize=radius*2+1;
+  let sum=0;
+  for(let i=-radius;i<=radius;i++)if(i>=0&&i<count)sum+=raw[i];
+  for(let i=0;i<count;i++){
+    const progress=i/count, t=i/sr;
+    const smoothNoise=sum/windowSize;
+    const envelope=Math.pow(Math.max(0,Math.sin(Math.PI*progress)),1.25);
+    const lowWind=Math.sin(2*Math.PI*(115-45*progress)*t);
+    data[i]=(0.13*(raw[i]-smoothNoise)+0.035*smoothNoise+0.055*lowWind)*envelope*1.8;
+    const remove=i-radius, add=i+radius+1;
+    if(remove>=0)sum-=raw[remove];
+    if(add<count)sum+=raw[add];
+  }
+  const src=audioCtx.createBufferSource();src.buffer=buffer;
+  const gain=audioCtx.createGain();
+  const t0=audioCtx.currentTime;
+  gain.gain.setValueAtTime(.0001,t0);
+  gain.gain.linearRampToValueAtTime(.92,t0+.025);
+  gain.gain.setValueAtTime(.92,t0+duration*.65);
+  gain.gain.exponentialRampToValueAtTime(.0001,t0+duration);
+  src.connect(gain);gain.connect(audioCtx.destination);
+  src.start(t0);src.stop(t0+duration+.03);
+}
 function sfx(name) {
   if (!audioCtx || muted) return;
   if (name==='chime') {
@@ -155,8 +187,7 @@ function sfx(name) {
     const f=name==='countdown3'?523.25:name==='countdown2'?659.25:783.99;
     pianoNote(f,.48,.072);tone(f*2.01,.35,.018,'sine',.008);noiseBurst(.055,.018,'highpass',4200,0,.7);
   } else if(name==='blow') {
-    noiseBurst(.72,.105,'bandpass',900,0,.45,520);
-    tone(118,.68,.026,'sine',0,66);
+    playBlowGust();
   } else if(name==='snuff') {
     noiseBurst(.25,.075,'bandpass',2600,0,1.15,1500);
     tone(520,.23,.025,'triangle',0,245);
