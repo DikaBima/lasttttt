@@ -50,8 +50,9 @@ const rand = (a,b) => a + Math.random()*(b-a);
 const choice = a => a[Math.floor(Math.random()*a.length)];
 const rgba = (c,a=1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 
-// ------------------------------ Audio (Web Audio, no external files)
+// ------------------------------ Audio (procedural Web Audio; no external files)
 let audioCtx = null, musicTimer = null, musicStep = 0, muted = false;
+let musicLevel = 0.30, musicTarget = 0.30, noiseBuffer = null, breathNodes = null;
 const progression = [
   [261.63,329.63,392.00,493.88],
   [220.00,261.63,329.63,392.00],
@@ -63,52 +64,127 @@ function ensureAudio() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     audioCtx = new AC();
+    noiseBuffer = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * 2), audioCtx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i=0;i<data.length;i++) data[i] = Math.random()*2-1;
   }
-  if (audioCtx.state === 'suspended') audioCtx.resume();
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(()=>{});
   if (!musicTimer) {
     musicStep = 0;
     musicTimer = window.setInterval(musicTick, 375);
     musicTick();
   }
 }
-function tone(freq, duration=.55, volume=.035, type='sine', when=0) {
+function tone(freq, duration=.55, volume=.035, type='sine', when=0, endFreq=null) {
   if (!audioCtx || muted) return;
   const t = audioCtx.currentTime + when;
   const osc = audioCtx.createOscillator();
   const gain = audioCtx.createGain();
   const filter = audioCtx.createBiquadFilter();
-  osc.type = type; osc.frequency.setValueAtTime(freq, t);
-  filter.type = 'lowpass'; filter.frequency.setValueAtTime(Math.min(5200, freq*5), t);
+  osc.type = type;
+  osc.frequency.setValueAtTime(Math.max(20,freq), t);
+  if (endFreq !== null) osc.frequency.exponentialRampToValueAtTime(Math.max(20,endFreq), t+duration);
+  filter.type = 'lowpass'; filter.frequency.setValueAtTime(Math.min(6500, Math.max(700,freq*6)), t);
   gain.gain.setValueAtTime(.0001, t);
-  gain.gain.exponentialRampToValueAtTime(Math.max(.0002, volume), t+.018);
+  gain.gain.exponentialRampToValueAtTime(Math.max(.0002, volume), t+.012);
   gain.gain.exponentialRampToValueAtTime(.0001, t+duration);
   osc.connect(filter); filter.connect(gain); gain.connect(audioCtx.destination);
-  osc.start(t); osc.stop(t+duration+.03);
+  osc.start(t); osc.stop(t+duration+.035);
 }
+function pianoNote(freq,duration=.7,volume=.025,when=0) {
+  // Three quiet partials make the procedural notes closer to a soft piano/music box.
+  tone(freq,duration,volume,'sine',when);
+  tone(freq*2.01,duration*.72,volume*.22,'sine',when+.002);
+  tone(freq*3.97,duration*.42,volume*.065,'sine',when+.004);
+}
+function noiseBurst(duration=.3, volume=.04, filterType='bandpass', frequency=1800, when=0, q=0.8, endFrequency=null) {
+  if (!audioCtx || muted || !noiseBuffer) return;
+  const t=audioCtx.currentTime+when;
+  const src=audioCtx.createBufferSource(); src.buffer=noiseBuffer; src.loop=true;
+  const filter=audioCtx.createBiquadFilter(); filter.type=filterType; filter.Q.value=q;
+  filter.frequency.setValueAtTime(Math.max(80,frequency),t);
+  if(endFrequency!==null) filter.frequency.exponentialRampToValueAtTime(Math.max(80,endFrequency),t+duration);
+  const gain=audioCtx.createGain();
+  gain.gain.setValueAtTime(.0001,t);
+  gain.gain.linearRampToValueAtTime(volume,t+Math.min(.035,duration*.25));
+  gain.gain.exponentialRampToValueAtTime(.0001,t+duration);
+  src.connect(filter); filter.connect(gain); gain.connect(audioCtx.destination);
+  src.start(t,Math.random()*1.5); src.stop(t+duration+.04);
+}
+function setMusicLevel(level){musicTarget=clamp(level,0,0.8);}
 function musicTick() {
   if (!audioCtx || muted) { musicStep++; return; }
+  musicLevel += (musicTarget-musicLevel)*.22;
   const bar = Math.floor(musicStep / 8) % 4;
   const notes = progression[bar];
   const arp = [notes[0]*2, notes[2]*2, notes[1]*2, notes[3]*2, notes[2]*2, notes[1]*2, notes[0]*2, notes[2]*2];
-  tone(arp[musicStep % 8], .62, .012, 'triangle');
+  pianoNote(arp[musicStep % 8], .66, .032*musicLevel/.30, 0);
   if (musicStep % 2 === 0) {
     const melody = [notes[2]*2, notes[3]*2, notes[2]*2, notes[1]*2];
-    tone(melody[Math.floor((musicStep % 8)/2)], .72, .008, 'sine', .03);
+    pianoNote(melody[Math.floor((musicStep % 8)/2)], .82, .024*musicLevel/.30, .035);
   }
   if (musicStep % 8 === 0) {
-    notes.forEach((n,i)=>tone(n, 2.7, .0038/(i+1), 'sine', .015));
+    notes.forEach((n,i)=>tone(n,2.8,.0065*musicLevel/.30,'sine',.018));
     const roots=[130.81,110,87.31,98];
-    tone(roots[bar], 2.2, .012, 'triangle', .02);
+    tone(roots[bar],2.3,.020*musicLevel/.30,'triangle',.02);
   }
   musicStep++;
 }
+function startBreath(){
+  if(!audioCtx||muted||!noiseBuffer||breathNodes)return;
+  const t=audioCtx.currentTime;
+  const src=audioCtx.createBufferSource();src.buffer=noiseBuffer;src.loop=true;
+  const hp=audioCtx.createBiquadFilter();hp.type='highpass';hp.frequency.value=180;
+  const lp=audioCtx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=4800;
+  const gain=audioCtx.createGain();gain.gain.setValueAtTime(.0001,t);gain.gain.linearRampToValueAtTime(.032,t+.18);
+  const lfo=audioCtx.createOscillator(),lfoGain=audioCtx.createGain();lfo.frequency.value=1.8;lfoGain.gain.value=.004;
+  lfo.connect(lfoGain);lfoGain.connect(gain.gain);
+  src.connect(hp);hp.connect(lp);lp.connect(gain);gain.connect(audioCtx.destination);
+  src.start();lfo.start();breathNodes={src,gain,lfo};
+}
+function stopBreath(){
+  if(!breathNodes||!audioCtx)return;
+  const nodes=breathNodes;breathNodes=null;const t=audioCtx.currentTime;
+  try{nodes.gain.gain.cancelScheduledValues(t);nodes.gain.gain.setValueAtTime(Math.max(.0001,nodes.gain.gain.value),t);nodes.gain.gain.exponentialRampToValueAtTime(.0001,t+.12);nodes.src.stop(t+.14);nodes.lfo.stop(t+.14);}catch(e){}
+}
 function sfx(name) {
   if (!audioCtx || muted) return;
-  if (name==='chime') { tone(784,.8,.045,'sine'); tone(1174,.95,.025,'sine',.08); }
-  else if (name==='snuff') { tone(330,.22,.018,'triangle'); tone(220,.28,.009,'sine',.03); }
-  else if (name==='reveal') { [523,659,784,1047,1319].forEach((n,i)=>tone(n,1.1,.025,'sine',i*.065)); }
-  else if (name==='firework') { tone(160,.38,.025,'triangle'); tone(880,.32,.018,'sine',.12); tone(1320,.55,.012,'sine',.17); }
-  else if (name==='finale') { [392,523,659,784,1047,1319].forEach((n,i)=>tone(n,1.5,.028,'sine',i*.07)); }
+  if (name==='chime') {
+    pianoNote(784,.9,.045);pianoNote(1174,.95,.028,.08);pianoNote(1568,.8,.012,.16);
+  } else if(name==='countdown3'||name==='countdown2'||name==='countdown1') {
+    const f=name==='countdown3'?523.25:name==='countdown2'?659.25:783.99;
+    pianoNote(f,.48,.072);tone(f*2.01,.35,.018,'sine',.008);noiseBurst(.055,.018,'highpass',4200,0,.7);
+  } else if(name==='blow') {
+    noiseBurst(.72,.105,'bandpass',900,0,.45,520);
+    tone(118,.68,.026,'sine',0,66);
+  } else if(name==='snuff') {
+    noiseBurst(.25,.075,'bandpass',2600,0,1.15,1500);
+    tone(520,.23,.025,'triangle',0,245);
+  } else if(name==='confetti') {
+    noiseBurst(.95,.052,'highpass',1550,0,.35,5200);
+    noiseBurst(.42,.022,'bandpass',3400,.08,.65,5200);
+    [1174,1568,2093].forEach((f,i)=>pianoNote(f,.55,.010,.06+i*.065));
+  } else if(name==='launch') {
+    tone(520,.36,.038,'sine',0,1160);
+    noiseBurst(.36,.035,'bandpass',750,0,.55,2100);
+  } else if(name==='reveal') {
+    tone(78,1.35,.055,'sine',0,48);
+    noiseBurst(1.35,.055,'bandpass',700,0,.32,4200);
+    [523,659,784,1047,1319,1568].forEach((n,i)=>pianoNote(n,1.05,.025,i*.065));
+  } else if(name==='firework') {
+    tone(92,.82,.105,'sine',0,46);
+    noiseBurst(.76,.105,'lowpass',1800,0,.38,620);
+    noiseBurst(.36,.040,'highpass',2100,.035,.45,5200);
+    tone(1450,.20,.028,'sine',.025,780);
+    tone(2100,.32,.016,'sine',.08,1250);
+  } else if(name==='finale') {
+    [0,.34,.72].forEach((d,i)=>{
+      tone(82,.98,i===2?.12:.082,d===0?'sine':'triangle',d,42);
+      noiseBurst(.88,i===2?.12:.075,'lowpass',1700,d,.35,520);
+      noiseBurst(.42,.045,'highpass',2500,d+.025,.5,5600);
+    });
+    [784,1047,1319,1568,2093,2637].forEach((n,i)=>pianoNote(n,1.45,.028,i*.07));
+  }
 }
 
 // ------------------------------ Background and particles
@@ -241,16 +317,20 @@ class Game {
     this.cakeP=0; this.cakeY=cakeYBase+720; this.amb=1; this.warm=0; this.warmTarget=0; this.gold=0; this.spot=0;
     this.wind=0; this.charge=0; this.blowPhase='ready'; this.pending=[]; this.releaseTime=0; this.gust=0; this.chosenCount=0;
     this.message=''; this.messageTime=99; this.revealed=false; this.flash=0; this.aura=0; this.cardMode=false;
-    this.pointerHeld=false; this.keysHeld=false; this.waveEvents=new Set(); this.rocketTimer=.5; this.lastTime=0;
+    this.pointerHeld=false; this.keysHeld=false; this.waveEvents=new Set(); this.rocketTimer=.5; this.lastTime=0; this.countdownPlayed=new Set();
     resetCandles();
   }
   setState(name){
     const prev=this.state; this.state=name; this.ts=0;
+    if(prev==='blow' && name!=='blow') stopBreath();
+    const musicLevels={title:.34,intro:.32,wish:.30,blow:.25,reveal:.38,celebrate:.46};
+    setMusicLevel(musicLevels[name]??.28);
+    if(name==='wish') this.countdownPlayed.clear();
     if(name==='intro'){this.cakeP=0;this.ambTarget=.8;this.warmTarget=0;}
     if(name==='wish'){this.cakeP=1;this.prepareCandles();this.ambTarget=.22;sfx('chime');}
     if(name==='blow'){this.cakeP=1;this.prepareCandles();this.blowPhase='ready';this.charge=0;this.message='';this.messageTime=99;this.ambTarget=.2;}
     if(name==='reveal'){this.revealed=false;this.ambTarget=.05;this.warmTarget=.6;}
-    if(name==='celebrate'){this.ambTarget=.92;this.warmTarget=1;this.waveEvents.clear();this.rocketTimer=.3;addConfetti(220,-760,-20);sfx('reveal');}
+    if(name==='celebrate'){this.ambTarget=.92;this.warmTarget=1;this.waveEvents.clear();this.rocketTimer=.3;addConfetti(220,-760,-20);sfx('chime');sfx('confetti');sfx('reveal');}
     if(name==='title'){this.cakeP=0;this.ambTarget=1;}
     this.ambRate=1.5;
   }
@@ -274,7 +354,6 @@ class Game {
     this.chosenCount=chosen.length;
     this.pending=chosen.map((c,i)=>({time:.10+i*.14+rand(0,.05),c}));
     this.gust=.7+.4*this.charge;this.releaseTime=0;this.blowPhase='release';
-    if(chosen.length) sfx('snuff');
   }
   update(dt){
     this.t+=dt;this.ts+=dt;
@@ -289,6 +368,7 @@ class Game {
       if(this.ts>=8.6)this.setState('wish');
     } else if(this.state==='wish'){
       if(this.ts>1){const rate=Math.min(1,(this.ts-1)/2)*55;this.spawnGather(rate*dt);}
+      for(const [mark,cue] of [[7,'countdown3'],[8,'countdown2'],[9,'countdown1']]){if(this.ts>=mark&&!this.countdownPlayed.has(cue)){this.countdownPlayed.add(cue);sfx(cue);}}
       if(this.ts>=10)this.setState('blow');
     } else if(this.state==='blow') this.updateBlow(dt,held);
     else if(this.state==='reveal'){
@@ -309,11 +389,11 @@ class Game {
     this.messageTime+=dt;
     if(this.blowPhase==='ready'){
       this.charge=Math.max(0,this.charge-dt*2);this.wind=lerp(this.wind,0,1-Math.exp(-5*dt));
-      if(held){this.blowPhase='holding';this.messageTime=99;}
+      if(held){this.blowPhase='holding';this.messageTime=99;startBreath();}
     } else if(this.blowPhase==='holding'){
       this.charge=Math.min(1,this.charge+dt/2);
       this.wind=lerp(this.wind,.95*smooth(this.charge)+.05,1-Math.exp(-6*dt));
-      if(!held)this.releaseBlow();
+      if(!held){stopBreath();sfx('blow');this.releaseBlow();}
     } else {
       this.releaseTime+=dt;this.wind=lerp(this.wind,this.gust*Math.exp(-this.releaseTime*1.5),1-Math.exp(-16*dt));
       const pending=[];for(const item of this.pending){if(this.releaseTime>=item.time)item.c.state='snuffing';else pending.push(item);}this.pending=pending;
@@ -329,7 +409,7 @@ class Game {
       c.sx=400+(c.lx-280);c.sy=this.cakeY+c.ly;c.fy=c.sy-62.5;
       if(c.state==='idle'){if(c.reveal>=1){c.wait+=dt;if(c.wait>.25)c.state='burning';}}
       else if(c.state==='burning')c.f=Math.min(1,c.f+dt*1.7);
-      else if(c.state==='snuffing'){c.f-=dt/.32;if(c.f<=0){c.f=0;c.state='out';c.outT=0;addSmoke(c.sx,c.fy,5);for(let i=0;i<7;i++)particles.push({x:c.sx,y:c.fy,vx:rand(-40,40),vy:rand(-120,-40),age:0,life:rand(.4,.9),drag:2,g:20,r:2,c:'#ff9749'});}}
+      else if(c.state==='snuffing'){c.f-=dt/.32;if(c.f<=0){c.f=0;c.state='out';c.outT=0;addSmoke(c.sx,c.fy,5);sfx('snuff');for(let i=0;i<7;i++)particles.push({x:c.sx,y:c.fy,vx:rand(-40,40),vy:rand(-120,-40),age:0,life:rand(.4,.9),drag:2,g:20,r:2,c:'#ff9749'});}}
       else if(c.state==='out'){c.outT+=dt;c.smokeAcc+=(5+20*Math.exp(-c.outT/2.2))*dt;const n=Math.floor(c.smokeAcc);if(n){c.smokeAcc-=n;addSmoke(c.sx,c.fy,Math.min(n,5));}}
     }
   }
@@ -346,7 +426,7 @@ class Game {
     for(let i=fireworks.length-1;i>=0;i--){fireworks[i].life-=dt;if(fireworks[i].life<=0)fireworks.splice(i,1);}
   }
   updateCelebration(dt){
-    this.rocketTimer-=dt;if(this.rocketTimer<=0){launchRocket();this.rocketTimer=rand(.55,1.2);}
+    this.rocketTimer-=dt;if(this.rocketTimer<=0){launchRocket();sfx('launch');this.rocketTimer=rand(.55,1.2);}
     for(const [mark,key,points] of [[3.8,'warmup',[[115,175,95],[400,135,110],[685,175,95]]],[5.9,'build',[[155,145,100],[345,105,115],[555,135,100],[710,215,85]]],[8,'grand',[[95,150,110],[235,225,100],[365,115,120],[505,205,100],[650,130,115],[735,255,90]]]]){
       if(this.ts>=mark&&!this.waveEvents.has(key)){this.waveEvents.add(key);for(const [x,y,n] of points)addBurst(x,y,n,key!=='build');sfx(key==='grand'?'finale':'firework');}
     }
@@ -506,14 +586,14 @@ window.addEventListener('keydown',e=>{
   if(['Space','ArrowDown','ArrowUp'].includes(e.code))e.preventDefault();
   if(e.repeat&&e.code==='Enter')return;
   if(e.code==='Enter'||e.code==='NumpadEnter'){ensureAudio();game.onEnter();}
-  else if(e.code==='Space'){if(game.state==='blow')game.keysHeld=true;}
+  else if(e.code==='Space'){ensureAudio();if(game.state==='blow')game.keysHeld=true;}
   else if(e.code==='KeyR'){game.reset();}
   else if(e.code==='KeyM'){ensureAudio();sfx('chime');}
   else if(e.code==='KeyF'){toggleFullscreen();}
   else if(e.code==='Escape'){if(document.fullscreenElement)document.exitFullscreen?.();}
 });
 window.addEventListener('keyup',e=>{if(e.code==='Space')game.keysHeld=false;});
-window.addEventListener('blur',()=>{game.pointerHeld=false;game.keysHeld=false;});
+window.addEventListener('blur',()=>{game.pointerHeld=false;game.keysHeld=false;stopBreath();});
 function toggleFullscreen(){if(!document.fullscreenElement)document.documentElement.requestFullscreen?.().catch(()=>{});else document.exitFullscreen?.();}
 function saveCard(){const tmp=document.createElement('canvas');tmp.width=W;tmp.height=H;const g=tmp.getContext('2d');drawFinalCard(g,1,game.t);const a=document.createElement('a');const safe=(BIRTHDAY_NAME.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'')||'someone_special');a.download=`birthday_card_${safe}.png`;a.href=tmp.toDataURL('image/png');a.click();}
 
