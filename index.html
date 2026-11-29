@@ -225,7 +225,7 @@ const stars = Array.from({length:190},(_,i)=>({
 }));
 const motes = Array.from({length:95},()=>({x:rand(0,W),y:rand(0,H),vx:rand(-7,7),vy:rand(-20,-5),p:rand(0,TAU),r:rand(1,2.5)}));
 const sparkColors = ['#ffd076','#fff2d9','#ffad9e','#a9ccff','#ff9749','#f5dea0'];
-let particles = [], smoke = [], confetti = [], rockets = [], fireworks = [];
+let particles = [], smoke = [], confetti = [], rockets = [], fireworks = [], windFX = [];
 function addBurst(x,y,count=90,ring=false) {
   const rot=rand(0,TAU);
   for(let i=0;i<count;i++) {
@@ -237,6 +237,52 @@ function addBurst(x,y,count=90,ring=false) {
 }
 function addSmoke(x,y,n=2) {
   for(let i=0;i<n;i++) smoke.push({x:x+rand(-2,2),y:y+rand(-2,2),vx:rand(-12,12),vy:rand(-40,-20),age:0,life:rand(2.7,4.6),r:rand(5,9),p:rand(0,TAU)});
+}
+// Wind streaks: fine blue-white air trails flowing from the viewer toward the candles.
+// This recreates the original Pygame WindFX particle system in Canvas.
+function updateWindFX(dt,wind) {
+  if(wind>.04) {
+    const expected=wind*95*dt;
+    let count=Math.floor(expected);
+    if(Math.random()<expected-count) count++;
+    for(let i=0;i<count;i++) {
+      const x=400+rand(-150,150), y=rand(1000,1170);
+      const tx=400+rand(-80,80), ty=rand(535,585);
+      const dx=tx-x, dy=ty-y, len=Math.hypot(dx,dy)||1;
+      const speed=rand(520,820);
+      windFX.push({x,y,vx:dx/len*speed,vy:dy/len*speed,tx,ty,age:0,seed:rand(0,TAU)});
+    }
+  }
+  for(let i=windFX.length-1;i>=0;i--) {
+    const p=windFX[i];
+    p.x+=p.vx*dt; p.y+=p.vy*dt; p.age+=dt;
+    const dx=p.tx-p.x, dy=p.ty-p.y, dist=Math.hypot(dx,dy);
+    if(dist<170) {
+      const pull=(1-dist/170)*1300*dt;
+      p.vx+=dx/(dist||1)*pull;
+      p.vy*=Math.max(0,1-2*dt);
+    }
+    if(dist<=24||p.age>=2.2) windFX.splice(i,1);
+  }
+}
+function drawWindFX(g,wind,time) {
+  if(wind<.025||!windFX.length) return;
+  g.save();
+  g.globalCompositeOperation='lighter';
+  for(const p of windFX) {
+    const dx=p.tx-p.x, dy=p.ty-p.y, dist=Math.hypot(dx,dy);
+    const alpha=clamp(wind,0,1.2)*clamp(p.age/.16)*(.35+.65*clamp(dist/450));
+    if(alpha<.015) continue;
+    const tailX=p.x-p.vx*.045, tailY=p.y-p.vy*.045;
+    const sway=Math.sin(time*9+p.seed)*2.2;
+    g.globalAlpha=alpha*.58;
+    g.strokeStyle='#9fcaff';g.lineWidth=5.5;g.lineCap='round';g.shadowColor='rgba(133,190,255,.95)';g.shadowBlur=15;
+    g.beginPath();g.moveTo(tailX,tailY+sway);g.lineTo(p.x,p.y);g.stroke();
+    g.globalAlpha=alpha*.9;
+    g.strokeStyle='#e5f4ff';g.lineWidth=1.7;g.shadowBlur=7;
+    g.beginPath();g.moveTo(tailX+1,tailY+sway);g.lineTo(p.x,p.y);g.stroke();
+  }
+  g.restore();
 }
 function addConfetti(n=70,ylo=-30,yhi=-10) {
   const palette=['#eecf8e','#d6b060','#fcf0d6','#bd964b','#f6deaa','#fffdf4','#cda078'];
@@ -374,7 +420,7 @@ class Game {
     else if(this.state==='reveal'&&this.ts>2)this.setState('celebrate');
   }
   reset(){
-    resetCandles();particles=[];smoke=[];confetti=[];rockets=[];fireworks=[];
+    resetCandles();particles=[];smoke=[];confetti=[];rockets=[];fireworks=[];windFX=[];
     this.envelope=false;this.envelopeOpening=false;this.envelopeElapsed=0;this.cardMode=false;
     this.t=0;this.ts=0;this.charge=0;this.wind=0;this.pending=[];this.chosenCount=0;this.blowPhase='ready';this.revealed=false;this.flash=0;this.gold=0;this.warm=0;this.warmTarget=0;this.aura=0;this.waveEvents.clear();
     this.setState('intro');
@@ -410,6 +456,7 @@ class Game {
       this.updateCelebration(dt);
       if(this.ts>=18)this.cardMode=true;
     }
+    if(this.state!=='blow') this.wind=lerp(this.wind,0,1-Math.exp(-5*dt));
     this.updateCandles(dt);
     this.updateParticles(dt);
     this.updateAmbient(dt);
@@ -449,6 +496,7 @@ class Game {
     for(let i=0;i<n;i++){const a=rand(0,TAU),r=rand(150,330),target=choice(candles);particles.push({x:400+Math.cos(a)*r,y:570+Math.sin(a)*r*.75,vx:-Math.sin(a)*rand(40,120),vy:Math.cos(a)*rand(40,120),tx:target.sx,ty:target.fy-12,age:0,life:rand(1.6,2.6),drag:1.7,g:0,r:rand(1.5,3),c:'#ffd076',gather:true});}
   }
   updateParticles(dt){
+    updateWindFX(dt,this.wind);
     for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.age+=dt;if(p.gather){const dx=p.tx-p.x,dy=p.ty-p.y;p.vx+=dx*3.2*dt;p.vy+=dy*3.2*dt;}p.vx*=Math.exp(-(p.drag||1)*dt);p.vy=(p.vy||0)*Math.exp(-(p.drag||1)*dt)+(p.g||0)*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;if(p.age>=p.life||(p.gather&&Math.hypot(p.tx-p.x,p.ty-p.y)<5))particles.splice(i,1);}
     for(let i=smoke.length-1;i>=0;i--){const p=smoke[i];p.age+=dt;p.x+=(Math.sin(p.age*2.2+p.p)*14+p.vx)*dt;p.y+=p.vy*dt;p.r+=dt*5;if(p.age>=p.life)smoke.splice(i,1);}
     for(const m of motes){m.x=(m.x+(m.vx+Math.sin(this.t*.6+m.p)*10+this.wind*60)*dt+W)%W;m.y=(m.y+m.vy*dt+H)%H;}
@@ -597,6 +645,7 @@ function render(){
   drawCakeAndCandles(ctx);
   drawLighting(ctx);
   drawParticles(ctx);
+  drawWindFX(ctx,game.wind,game.t);
   if(game.aura>.02)drawGlow(ctx,400,565,220,'rgba(255,205,120,ALPHA)',game.aura);
   for(const c of candles){if(c.state==='out'){const e=Math.exp(-c.outT/1.7);if(e>.05)drawGlow(ctx,c.sx,c.fy,35,'rgba(255,120,50,ALPHA)',.8*e);}}
   if(game.flash>.01){ctx.fillStyle=`rgba(255,205,130,${game.flash*.36})`;ctx.fillRect(0,0,W,H);}
